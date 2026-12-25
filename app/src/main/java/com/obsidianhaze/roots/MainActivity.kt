@@ -2,16 +2,24 @@ package com.obsidianhaze.roots
 
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -59,7 +68,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,7 +85,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONException
@@ -88,6 +102,7 @@ private val KEY_SETUP_DONE = booleanPreferencesKey("setup_done")
 private val KEY_SOUND = booleanPreferencesKey("greeting_sound")
 private val KEY_THEME = stringPreferencesKey("theme_choice")
 private val KEY_PLANTS = stringPreferencesKey("my_plants")
+private val KEY_PLANT_NOTES = stringPreferencesKey("plant_notes")
 private val KEY_FERTILIZERS = stringPreferencesKey("fertilizers")
 private val KEY_PLANS = stringPreferencesKey("feeding_plans")
 private val KEY_EVENTS = stringPreferencesKey("feed_events")
@@ -99,6 +114,7 @@ private data class UserSettings(
     val sound: Boolean,
     val theme: ThemeChoice,
     val plants: List<PlantProfile>,
+    val plantNotes: List<FeedEvent>,
     val fertilizers: List<UserFertilizer>,
     val plans: List<FeedingPlan>,
     val events: List<FeedEvent>,
@@ -107,11 +123,11 @@ private data class UserSettings(
 
 private data class NavigationItem(val title: String, val symbol: String)
 private val navigationItems = listOf(
-    NavigationItem("Сегодня", "⌂"),
-    NavigationItem("Растения", "❧"),
-    NavigationItem("Карточки", "▤"),
-    NavigationItem("Расчёт", "÷"),
-    NavigationItem("Ещё", "···")
+    NavigationItem("ROOTS", "⌂"),
+    NavigationItem("Коллекция", "❧"),
+    NavigationItem("План", "▤"),
+    NavigationItem("Уход", "✧"),
+    NavigationItem("Профиль", "◯")
 )
 
 private val stageOptions = listOf("Вегетация", "Цветение", "Плодоношение")
@@ -136,13 +152,14 @@ private fun RootsApp(playGreeting: Boolean) {
             sound = prefs[KEY_SOUND] ?: true,
             theme = ThemeChoice.fromKey(prefs[KEY_THEME].orEmpty()),
             plants = decodePlants(prefs[KEY_PLANTS].orEmpty()),
+            plantNotes = decodeEvents(prefs[KEY_PLANT_NOTES].orEmpty()),
             fertilizers = decodeFertilizers(prefs[KEY_FERTILIZERS].orEmpty()),
             plans = decodePlans(prefs[KEY_PLANS].orEmpty()),
             events = decodeEvents(prefs[KEY_EVENTS].orEmpty()),
             calculations = decodeStrings(prefs[KEY_CALCULATIONS].orEmpty())
         )
-    }.collectAsState(initial = UserSettings("", false, true, ThemeChoice.SYSTEM, emptyList(), emptyList(), emptyList(), emptyList(), emptyList()))
-    var page by remember { mutableStateOf("Сегодня") }
+    }.collectAsState(initial = UserSettings("", false, true, ThemeChoice.SYSTEM, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()))
+    var page by remember { mutableStateOf("ROOTS") }
     var morePage by remember { mutableStateOf("Настройки") }
     var greeting by remember { mutableStateOf(false) }
     var onboardingName by remember { mutableStateOf("") }
@@ -153,10 +170,15 @@ private fun RootsApp(playGreeting: Boolean) {
     var editingProduct by remember { mutableStateOf<UserFertilizer?>(null) }
     var showPlanEditor by remember { mutableStateOf(false) }
     var calculationPrefill by remember { mutableStateOf<Pair<Double, DoseUnit>?>(null) }
+    var selectedPlantId by remember { mutableStateOf<String?>(null) }
+    var editingPlant by remember { mutableStateOf<PlantProfile?>(null) }
+    var showPlantNote by remember { mutableStateOf(false) }
+    var photoCleanupError by remember { mutableStateOf("") }
 
     fun savePlants(value: List<PlantProfile>) {
         scope.launch { context.rootsStore.edit { it[KEY_PLANTS] = encodePlants(value) } }
     }
+
     fun saveProducts(value: List<UserFertilizer>) {
         scope.launch { context.rootsStore.edit { it[KEY_FERTILIZERS] = encodeFertilizers(value) } }
     }
@@ -165,6 +187,17 @@ private fun RootsApp(playGreeting: Boolean) {
     }
     fun saveEvents(value: List<FeedEvent>) {
         scope.launch { context.rootsStore.edit { it[KEY_EVENTS] = encodeEvents(value.take(250)) } }
+    }
+    fun savePlantNotes(value: List<FeedEvent>) {
+        scope.launch { context.rootsStore.edit { it[KEY_PLANT_NOTES] = encodeEvents(value.take(500)) } }
+    }
+    fun recordWater(plant: PlantProfile) {
+        val today = LocalDate.now().toString()
+        savePlants(settings.plants.map { if (it.id == plant.id) it.copy(lastWatered = today) else it })
+        saveEvents(settings.events + FeedEvent(
+            System.currentTimeMillis().toString(), plant.id, "", today, "Полив водой", "",
+            "Записано пользователем"
+        ))
     }
 
     LaunchedEffect(settings.name, settings.setupDone, playGreeting) {
@@ -197,7 +230,18 @@ private fun RootsApp(playGreeting: Boolean) {
     }
     val colors = rootsColorScheme(dark)
     MaterialTheme(colorScheme = colors) {
-        Surface(Modifier.fillMaxSize(), color = colors.background) {
+        Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
+        Box(Modifier.fillMaxSize().background(colors.background)) {
+            Box(
+                Modifier.offset(x = (-54).dp, y = 72.dp).size(210.dp)
+                    .background(Color(0xFFB9C9F3).copy(alpha = if (dark) .15f else .25f), CircleShape)
+                    .blur(72.dp)
+            )
+            Box(
+                Modifier.align(Alignment.BottomEnd).offset(x = 62.dp, y = 36.dp).size(240.dp)
+                    .background(Color(0xFF9ADFD3).copy(alpha = if (dark) .12f else .22f), CircleShape)
+                    .blur(78.dp)
+            )
             when {
                 showOnboarding -> WelcomeSetup(
                     name = onboardingName,
@@ -223,35 +267,28 @@ private fun RootsApp(playGreeting: Boolean) {
                 )
                 greeting -> Greeting(settings.name, onDismiss = { greeting = false })
                 else -> Column(Modifier.fillMaxSize()) {
-                    AppHeader(page, onOpenSettings = { page = "Ещё"; morePage = "Настройки" })
+                    AppHeader(page, onOpenSettings = { page = "Профиль"; morePage = "Настройки" })
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (page) {
-                            "Сегодня" -> TodayScreen(
-                                settings, onOpenPlants = { page = "Растения" }, onOpenPlans = { page = "Карточки" },
-                                onRecordWater = { plant ->
-                                    saveEvents(settings.events + FeedEvent(
-                                        System.currentTimeMillis().toString(), plant.id, "", LocalDate.now().toString(),
-                                        "Полив чистой водой", "", "Отмечено пользователем"
-                                    ))
-                                },
+                            "ROOTS" -> TodayScreen(
+                                settings, onOpenPlants = { page = "Коллекция" }, onOpenPlans = { page = "План" },
+                                onRecordWater = ::recordWater,
                                 onCompletePlan = { plan -> completePlan(plan, settings, ::savePlans, ::saveEvents) },
                                 onCalculatePlan = { plan ->
                                     calculationPrefill = plan.doseValue to plan.doseUnit
-                                    page = "Расчёт"
+                                    page = "Калькулятор"
                                 }
                             )
-                            "Растения" -> PlantsScreen(
+                            "Коллекция" -> PlantsScreen(
                                 settings.plants,
                                 onAdd = { showPlantEditor = true },
-                                onDelete = { savePlants(settings.plants.filterNot { p -> p.id == it.id }) },
-                                onRecordWater = { plant ->
-                                    saveEvents(settings.events + FeedEvent(
-                                        System.currentTimeMillis().toString(), plant.id, "", LocalDate.now().toString(),
-                                        "Полив чистой водой", "", "Отмечено пользователем"
-                                    ))
-                                }
+                                onOpen = { selectedPlantId = it.id },
+                                onEdit = { editingPlant = it; showPlantEditor = true },
+                                onToggleFavorite = { plant -> savePlants(settings.plants.map { if (it.id == plant.id) it.copy(favorite = !it.favorite) else it }) },
+                                onToggleArchive = { plant -> savePlants(settings.plants.map { if (it.id == plant.id) it.copy(archived = !it.archived) else it }) },
+                                onRecordWater = ::recordWater
                             )
-                            "Карточки" -> PlansScreen(
+                            "План" -> PlansScreen(
                                 settings,
                                 onAdd = { showPlanEditor = true },
                                 onComplete = { plan -> completePlan(plan, settings, ::savePlans, ::saveEvents) },
@@ -264,12 +301,20 @@ private fun RootsApp(playGreeting: Boolean) {
                                 onDelete = { plan -> savePlans(settings.plans.filterNot { it.id == plan.id }) },
                                 onCalculate = { plan ->
                                     calculationPrefill = plan.doseValue to plan.doseUnit
-                                    page = "Расчёт"
+                                    page = "Калькулятор"
                                 },
-                                onAddPlant = { page = "Растения"; showPlantEditor = true },
-                                onOpenProducts = { page = "Ещё"; morePage = "Удобрения" }
+                                onAddPlant = { page = "Коллекция"; showPlantEditor = true },
+                                onOpenProducts = { page = "Профиль"; morePage = "Удобрения" },
+                                onRecordWater = ::recordWater
                             )
-                            "Расчёт" -> CalculatorScreen(
+                            "Уход" -> CareHistoryScreen(
+                                events = settings.events,
+                                notes = settings.plantNotes,
+                                plants = settings.plants,
+                                onOpenPlant = { selectedPlantId = it },
+                                onOpenCollection = { page = "Коллекция" }
+                            )
+                            "Калькулятор" -> CalculatorScreen(
                                 prefill = calculationPrefill,
                                 history = settings.calculations,
                                 onSave = { value ->
@@ -302,11 +347,12 @@ private fun RootsApp(playGreeting: Boolean) {
                                         saveProducts(settings.fertilizers.filterNot { it.id == product.id })
                                         ""
                                     }
-                                }
+                                },
+                                onOpenCalculator = { page = "Калькулятор" }
                             )
                         }
                     }
-                    NavigationBar(containerColor = colors.surface, tonalElevation = 2.dp) {
+                    NavigationBar(containerColor = colors.surface.copy(alpha = .84f), tonalElevation = 4.dp) {
                         navigationItems.forEach { item ->
                             NavigationBarItem(
                                 selected = page == item.title,
@@ -318,10 +364,65 @@ private fun RootsApp(playGreeting: Boolean) {
                     }
                 }
             }
+                val detail = settings.plants.firstOrNull { it.id == selectedPlantId }
+                if (detail != null) {
+                    PlantDetailDialog(
+                        plant = detail,
+                        events = settings.events.filter { it.plantId == detail.id },
+                        notes = settings.plantNotes.filter { it.plantId == detail.id },
+                        onDismiss = { selectedPlantId = null },
+                        onEdit = { editingPlant = detail; selectedPlantId = null; showPlantEditor = true },
+                        onWater = { recordWater(detail) },
+                        onAddNote = { showPlantNote = true },
+                        onDelete = {
+                            scope.launch {
+                                val photoPaths = (listOf(detail.photoPath) + settings.plantNotes
+                                    .filter { it.plantId == detail.id }
+                                    .map { it.photoPath })
+                                    .filter { it.isNotBlank() }
+                                    .distinct()
+                                val failedPaths = mutableListOf<String>()
+                                photoPaths.forEach { path ->
+                                    try {
+                                        PlantPhotoStore.delete(context, path)
+                                    } catch (exception: Exception) {
+                                        failedPaths += path
+                                    }
+                                }
+                                savePlants(settings.plants.filterNot { it.id == detail.id })
+                                savePlans(settings.plans.filterNot { it.plantId == detail.id })
+                                saveEvents(settings.events.filterNot { it.plantId == detail.id })
+                                savePlantNotes(settings.plantNotes.filterNot { it.plantId == detail.id })
+                                if (failedPaths.isNotEmpty()) {
+                                    photoCleanupError = "Растение удалено, но не удалось удалить ${failedPaths.size} фотографий из локального хранилища."
+                                }
+                            }
+                            selectedPlantId = null
+                        }
+                    )
+                }
             if (showPlantEditor) {
                 PlantEditorDialog(
+                    initial = editingPlant,
                     onDismiss = { showPlantEditor = false },
-                    onSave = { plant -> savePlants(settings.plants + plant); showPlantEditor = false }
+                    onSave = { plant ->
+                        val changed = if (settings.plants.any { it.id == plant.id }) {
+                            settings.plants.map { if (it.id == plant.id) plant else it }
+                        } else settings.plants + plant
+                        savePlants(changed)
+                        showPlantEditor = false
+                        editingPlant = null
+                    }
+                )
+            }
+            if (showPlantNote && selectedPlantId != null) {
+                PlantNoteDialog(
+                    plantId = selectedPlantId!!,
+                    onDismiss = { showPlantNote = false },
+                    onSave = { note ->
+                        savePlantNotes(settings.plantNotes + note)
+                        showPlantNote = false
+                    }
                 )
             }
             if (showProductEditor) {
@@ -342,7 +443,7 @@ private fun RootsApp(playGreeting: Boolean) {
                     plants = settings.plants,
                     products = settings.fertilizers,
                     onDismiss = { showPlanEditor = false },
-                    onAddPlant = { showPlanEditor = false; page = "Растения"; showPlantEditor = true },
+                    onAddPlant = { showPlanEditor = false; page = "Коллекция"; showPlantEditor = true },
                     onSave = { plan -> savePlans(settings.plans + plan); showPlanEditor = false }
                 )
             }
@@ -360,6 +461,89 @@ private fun RootsApp(playGreeting: Boolean) {
                     },
                     dismissButton = { TextButton(onClick = { showResetConfirm = false }) { Text("Отмена") } }
                 )
+            }
+            if (photoCleanupError.isNotBlank()) {
+                AlertDialog(
+                    onDismissRequest = { photoCleanupError = "" },
+                    title = { Text("Не удалось удалить фото") },
+                    text = { Text(photoCleanupError) },
+                    confirmButton = { TextButton(onClick = { photoCleanupError = "" }) { Text("Понятно") } }
+                )
+            }
+        }
+    }
+}
+}
+
+@Composable
+private fun WateringTaskCard(plant: PlantProfile, onRecord: () -> Unit) {
+    val nextDate = PlantCollection.nextWaterDate(plant) ?: return
+    val due = !nextDate.isAfter(LocalDate.now())
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .76f)),
+        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .72f), RoundedCornerShape(22.dp))
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("◌", fontSize = 23.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(plant.nickname.ifBlank { plant.species }, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (due) "Проверить субстрат · дата по вашему интервалу: $nextDate"
+                    else "Следующая проверка по вашему интервалу: $nextDate",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = onRecord) { Text("Записать полив") }
+        }
+    }
+}
+
+@Composable
+private fun CareHistoryScreen(
+    events: List<FeedEvent>,
+    notes: List<FeedEvent>,
+    plants: List<PlantProfile>,
+    onOpenPlant: (String) -> Unit,
+    onOpenCollection: () -> Unit
+) {
+    val entries = (events + notes).sortedByDescending { it.date }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Column {
+                Text("Дневник ухода", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text("Поливы, подкормки, заметки и фотографии, добавленные вами.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (entries.isEmpty()) {
+            item { EmptyCard("Дневник пока пуст", "Отметьте полив или добавьте заметку с фотографией в карточке растения.", "К коллекции ROOTS", onOpenCollection) }
+        } else {
+            items(entries, key = { it.id }) { entry ->
+                val plant = plants.firstOrNull { it.id == entry.plantId }
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .80f)),
+                    modifier = Modifier.fillMaxWidth().clickable { plant?.let { onOpenPlant(it.id) } }
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.photoPath.isNotBlank()) PlantPhoto(entry.photoPath, Modifier.size(72.dp))
+                        else Text("❧", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.primary, fontSize = 28.sp)
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.action, fontWeight = FontWeight.SemiBold)
+                            Text(plant?.nickname?.ifBlank { plant.species } ?: "Растение удалено", fontSize = 13.sp)
+                            Text(entry.date, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (entry.note.isNotBlank()) Text(entry.note, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             }
         }
     }
@@ -393,7 +577,9 @@ private fun AppHeader(page: String, onOpenSettings: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
-                Modifier.size(42.dp).border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .15f), CircleShape),
+                Modifier.size(42.dp)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = .55f), CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .72f), CircleShape),
                 contentAlignment = Alignment.Center
             ) { Text("❧", fontSize = 25.sp, color = MaterialTheme.colorScheme.primary) }
             Column {
@@ -401,7 +587,7 @@ private fun AppHeader(page: String, onOpenSettings: () -> Unit) {
                 Text("уход без догадок", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (page != "Ещё") {
+        if (page != "Профиль") {
             TextButton(onClick = onOpenSettings) { Text("Настройки") }
         }
     }
@@ -435,7 +621,7 @@ private fun TodayScreen(
             ) {
                 Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Мой сад", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Коллекция ROOTS", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                         Text("${settings.plants.size} ${plantWord(settings.plants.size)} · ${duePlans.size} активных ${cardWord(duePlans.size)}")
                     }
                     Text("🌱", fontSize = 34.sp)
@@ -444,7 +630,7 @@ private fun TodayScreen(
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Карточки подкормок", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Ближайший уход", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 TextButton(onClick = onOpenPlans) { Text("Все") }
             }
         }
@@ -470,7 +656,7 @@ private fun TodayScreen(
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Мои растения", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Коллекция", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 TextButton(onClick = onOpenPlants) { Text("Открыть") }
             }
         }
@@ -478,7 +664,13 @@ private fun TodayScreen(
             item { Text("Сначала добавьте растение — карточки будут привязаны к нему.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else {
             items(settings.plants.take(4), key = { it.id }) { plant ->
-                PlantCard(plant, onWater = { onRecordWater(plant) })
+                PlantCard(
+                    plant = plant,
+                    onOpen = { onOpenPlants() },
+                    onWater = { onRecordWater(plant) },
+                    onFavorite = {},
+                    onArchive = {}
+                )
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
@@ -489,9 +681,19 @@ private fun TodayScreen(
 private fun PlantsScreen(
     plants: List<PlantProfile>,
     onAdd: () -> Unit,
-    onDelete: (PlantProfile) -> Unit,
+    onOpen: (PlantProfile) -> Unit,
+    onEdit: (PlantProfile) -> Unit,
+    onToggleFavorite: (PlantProfile) -> Unit,
+    onToggleArchive: (PlantProfile) -> Unit,
     onRecordWater: (PlantProfile) -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+    var favoritesOnly by remember { mutableStateOf(false) }
+    var showArchived by remember { mutableStateOf(false) }
+    val visiblePlants = PlantCollection.filter(
+        plants,
+        PlantCollectionFilter(query, favoritesOnly, showArchived)
+    )
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 10.dp),
@@ -500,38 +702,250 @@ private fun PlantsScreen(
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("Мои растения", fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                    Text("Локальный список вашего сада", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Коллекция ROOTS", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    Text("${visiblePlants.size} растений · фотографии хранятся на устройстве", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Button(onClick = onAdd, shape = RoundedCornerShape(16.dp)) { Text("+ Добавить") }
             }
         }
+        item {
+            OutlinedTextField(
+                query,
+                { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Поиск по виду, имени или месту") }
+            )
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceChip("Все", !favoritesOnly && !showArchived) {
+                    favoritesOnly = false
+                    showArchived = false
+                }
+                ChoiceChip("Избранное", favoritesOnly) {
+                    favoritesOnly = !favoritesOnly
+                    showArchived = false
+                }
+                ChoiceChip("Архив", showArchived) {
+                    showArchived = !showArchived
+                    favoritesOnly = false
+                }
+            }
+        }
         if (plants.isEmpty()) {
-            item { EmptyCard("С чего начнём?", "Добавьте растение, чтобы создавать для него планы и вести историю.", "Добавить растение", onAdd) }
+            item { EmptyCard("С чего начнём?", "Добавьте растение в коллекцию ROOTS, чтобы вести его дневник ухода.", "Добавить растение", onAdd) }
+        } else if (visiblePlants.isEmpty()) {
+            item { InfoCard("Ничего не найдено", "Измените поиск или выберите другой фильтр коллекции.") }
         } else {
-            items(plants, key = { it.id }) { plant ->
-                PlantCard(plant, onWater = { onRecordWater(plant) }, onDelete = { onDelete(plant) })
+            items(visiblePlants, key = { it.id }) { plant ->
+                PlantCard(
+                    plant = plant,
+                    onOpen = { onOpen(plant) },
+                    onEdit = { onEdit(plant) },
+                    onWater = { onRecordWater(plant) },
+                    onFavorite = { onToggleFavorite(plant) },
+                    onArchive = { onToggleArchive(plant) }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PlantCard(plant: PlantProfile, onWater: () -> Unit, onDelete: (() -> Unit)? = null) {
-    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+private fun PlantCard(
+    plant: PlantProfile,
+    onOpen: () -> Unit,
+    onWater: () -> Unit,
+    onFavorite: () -> Unit,
+    onArchive: () -> Unit,
+    onEdit: (() -> Unit)? = null
+) {
+    val shape = RoundedCornerShape(24.dp)
+    Card(
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .78f)),
+        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .75f), shape)
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("❧", fontSize = 25.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 12.dp))
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpen),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PlantPhoto(plant.photoPath, Modifier.size(72.dp), shape = RoundedCornerShape(20.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(plant.nickname.ifBlank { plant.species }, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text(plant.species, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(plant.nickname.ifBlank { plant.species }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp))
+                    Text("${plant.species} · ${plant.location.ifBlank { plant.substrate }}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
                 }
-                onDelete?.let { TextButton(onClick = it) { Text("Удалить") } }
+                TextButton(onClick = onFavorite) { Text(if (plant.favorite) "♥" else "♡", fontSize = 21.sp) }
             }
-            Text("${plant.substrate} · ${plant.stage}", modifier = Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = onWater) { Text("Отметить полив водой") }
+            Text("${plant.substrate} · ${plant.stage}", modifier = Modifier.padding(top = 9.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PlantCollection.nextWaterDate(plant)?.let { next ->
+                Text("Полив по вашему интервалу · $next", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = onWater) { Text("Записать полив") }
+                onEdit?.let { TextButton(onClick = it) { Text("Изменить") } }
+                TextButton(onClick = onArchive) { Text(if (plant.archived) "Вернуть" else "В архив") }
+            }
         }
     }
+}
+
+@Composable
+private fun PlantPhoto(path: String, modifier: Modifier = Modifier, shape: RoundedCornerShape = RoundedCornerShape(18.dp)) {
+    val bitmap by androidx.compose.runtime.produceState<Bitmap?>(initialValue = null, path) {
+        value = if (path.isBlank()) null else withContext(Dispatchers.IO) { decodePhoto(path) }
+    }
+    Box(
+        modifier.clip(shape).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .75f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = "Фотография растения",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text("❧", color = MaterialTheme.colorScheme.primary, fontSize = 34.sp)
+        }
+    }
+}
+
+private fun decodePhoto(path: String): Bitmap? {
+    if (path.isBlank()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val sample = maxOf(1, maxOf(bounds.outWidth / 1200, bounds.outHeight / 1200))
+    return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+@Composable
+private fun PlantDetailDialog(
+    plant: PlantProfile,
+    events: List<FeedEvent>,
+    notes: List<FeedEvent>,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onWater: () -> Unit,
+    onAddNote: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var confirmDelete by remember(plant.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(plant.nickname.ifBlank { plant.species }) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PlantPhoto(plant.photoPath, Modifier.fillMaxWidth().height(210.dp), RoundedCornerShape(24.dp))
+                Text("${plant.species} · ${plant.substrate} · ${plant.stage}", fontWeight = FontWeight.Medium)
+                if (plant.location.isNotBlank()) Text("Место: ${plant.location}")
+                if (plant.notes.isNotBlank()) Text(plant.notes, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Последний полив: ${plant.lastWatered.ifBlank { "пока не записан" }}")
+                PlantCollection.nextWaterDate(plant)?.let { next -> Text("Следующая дата по вашему интервалу: $next") }
+                Text("Дата — ваш ориентир. Проверьте влажность и состояние растения перед поливом.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = onWater, modifier = Modifier.weight(1f)) { Text("Записать полив") }
+                    OutlinedButton(onClick = onAddNote, modifier = Modifier.weight(1f)) { Text("Заметка / фото") }
+                }
+                OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text("Редактировать растение") }
+                if (notes.isNotEmpty()) {
+                    Text("Фотодневник и рост", fontWeight = FontWeight.SemiBold)
+                    notes.sortedByDescending { it.date }.forEach { entry ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .78f)),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(entry.date, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (entry.photoPath.isNotBlank()) PlantPhoto(entry.photoPath, Modifier.fillMaxWidth().height(150.dp))
+                                Text(entry.action, fontWeight = FontWeight.Medium)
+                                Text(entry.note)
+                            }
+                        }
+                    }
+                }
+                if (events.isNotEmpty()) {
+                    Text("Уход", fontWeight = FontWeight.SemiBold)
+                    events.sortedByDescending { it.date }.forEach { entry ->
+                        Text("${entry.date} · ${entry.action}${entry.note.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()}", fontSize = 13.sp)
+                    }
+                }
+                TextButton(onClick = { confirmDelete = true }) {
+                    Text("Удалить растение", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } }
+    )
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Удалить растение?") },
+            text = { Text("Вместе с ним будут удалены связанные карточки и записи ухода.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } }
+        )
+    }
+}
+
+@Composable
+private fun PlantNoteDialog(plantId: String, onDismiss: () -> Unit, onSave: (FeedEvent) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by remember(plantId) { mutableStateOf("") }
+    var growth by remember(plantId) { mutableStateOf("") }
+    var photoPath by remember(plantId) { mutableStateOf("") }
+    var error by remember(plantId) { mutableStateOf("") }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                photoPath = PlantPhotoStore.import(context, uri)
+                error = ""
+            } catch (exception: Exception) {
+                error = exception.message ?: "Не удалось сохранить фотографию."
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Запись в дневник") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 450.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(text, { text = it }, label = { Text("Заметка о состоянии и уходе") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(growth, { growth = it }, label = { Text("Наблюдение за ростом (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (photoPath.isBlank()) "Добавить фото" else "Выбрать другое фото")
+                }
+                if (photoPath.isNotBlank()) PlantPhoto(photoPath, Modifier.fillMaxWidth().height(170.dp))
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (text.isBlank() && growth.isBlank() && photoPath.isBlank()) error = "Добавьте заметку или фотографию."
+                else onSave(FeedEvent(
+                    System.currentTimeMillis().toString(), plantId, "", LocalDate.now().toString(),
+                    growth.takeIf { it.isNotBlank() }?.let { "Наблюдение роста · $it" } ?: "Заметка",
+                    "", text.ifBlank { "Фотография из дневника" }, photoPath
+                ))
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
 }
 
 @Composable
@@ -543,9 +957,13 @@ private fun PlansScreen(
     onDelete: (FeedingPlan) -> Unit,
     onCalculate: (FeedingPlan) -> Unit,
     onAddPlant: () -> Unit,
-    onOpenProducts: () -> Unit
+    onOpenProducts: () -> Unit,
+    onRecordWater: (PlantProfile) -> Unit
 ) {
     val active = settings.plans.filter { it.active }.sortedBy { it.nextDue }
+    val wateringTasks = settings.plants
+        .filter { !it.archived && PlantCollection.nextWaterDate(it) != null }
+        .sortedBy { PlantCollection.nextWaterDate(it) }
     val history = settings.events.sortedByDescending { it.date }.take(30)
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -561,6 +979,12 @@ private fun PlansScreen(
                 Button(onClick = onAdd, enabled = settings.plants.isNotEmpty() && settings.fertilizers.isNotEmpty()) {
                     Text("+ Карточка")
                 }
+            }
+        }
+        if (wateringTasks.isNotEmpty()) {
+            item { Text("Полив по вашим настройкам", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+            items(wateringTasks.take(3), key = { "water-${it.id}" }) { plant ->
+                WateringTaskCard(plant, onRecord = { onRecordWater(plant) })
             }
         }
         if (settings.plants.isEmpty() || settings.fertilizers.isEmpty()) {
@@ -735,7 +1159,8 @@ private fun MoreScreen(
     onAddProduct: () -> Unit,
     onEditProduct: (UserFertilizer) -> Unit,
     onSaveProduct: (UserFertilizer) -> Unit,
-    onDeleteProduct: (UserFertilizer) -> String
+    onDeleteProduct: (UserFertilizer) -> String,
+    onOpenCalculator: () -> Unit
 ) {
     var deleteMessage by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
@@ -781,7 +1206,7 @@ private fun MoreScreen(
                 if (deleteMessage.isNotBlank()) item { Text(deleteMessage, color = MaterialTheme.colorScheme.error) }
             }
         } else {
-            SettingsContent(settings, onSound, onTheme, onName, onReset)
+            SettingsContent(settings, onSound, onTheme, onName, onReset, onOpenCalculator)
         }
     }
 }
@@ -792,7 +1217,8 @@ private fun SettingsContent(
     onSound: (Boolean) -> Unit,
     onTheme: (ThemeChoice) -> Unit,
     onName: (String) -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    onOpenCalculator: () -> Unit
 ) {
     var name by remember(settings.name) { mutableStateOf(settings.name) }
     LazyColumn(
@@ -818,6 +1244,15 @@ private fun SettingsContent(
                             ChoiceChip(option.title, current == option, onClick = { onTheme(option) })
                         }
                     }
+                }
+            }
+        }
+        item {
+            SectionCard("Ваша коллекция ROOTS") {
+                Text("${settings.plants.count { !it.archived }} растений · ${settings.plants.count { it.favorite }} в избранном")
+                Text("${settings.events.size + settings.plantNotes.size} записей в дневнике · ${settings.plans.count { it.active }} карточек ухода")
+                Button(onClick = onOpenCalculator, modifier = Modifier.fillMaxWidth()) {
+                    Text("Открыть расчёт дозировки")
                 }
             }
         }
@@ -866,41 +1301,94 @@ private fun ProductCard(product: UserFertilizer, onEdit: () -> Unit, onDelete: (
 }
 
 @Composable
-private fun PlantEditorDialog(onDismiss: () -> Unit, onSave: (PlantProfile) -> Unit) {
-    var species by remember { mutableStateOf(Plants.all.first().name) }
-    var nickname by remember { mutableStateOf("") }
-    var substrate by remember { mutableStateOf("Почва") }
-    var stage by remember { mutableStateOf("Вегетация") }
-    var error by remember { mutableStateOf("") }
+private fun PlantEditorDialog(
+    initial: PlantProfile?,
+    onDismiss: () -> Unit,
+    onSave: (PlantProfile) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var species by remember(initial) { mutableStateOf(initial?.species ?: Plants.all.first().name) }
+    var nickname by remember(initial) { mutableStateOf(initial?.nickname.orEmpty()) }
+    var substrate by remember(initial) { mutableStateOf(initial?.substrate ?: "Почва") }
+    var stage by remember(initial) { mutableStateOf(initial?.stage ?: "Вегетация") }
+    var photoPath by remember(initial) { mutableStateOf(initial?.photoPath.orEmpty()) }
+    var location by remember(initial) { mutableStateOf(initial?.location.orEmpty()) }
+    var notes by remember(initial) { mutableStateOf(initial?.notes.orEmpty()) }
+    var wateringInterval by remember(initial) { mutableStateOf(initial?.wateringIntervalDays?.toString().orEmpty()) }
+    var favorite by remember(initial) { mutableStateOf(initial?.favorite ?: false) }
+    var error by remember(initial) { mutableStateOf("") }
     val plant = Plants.all.first { it.name == species }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                photoPath = PlantPhotoStore.import(context, uri)
+                error = ""
+            } catch (exception: Exception) {
+                error = exception.message ?: "Не удалось сохранить фотографию."
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Новое растение") },
+        title = { Text(if (initial == null) "Добавить растение" else "Растение ROOTS") },
         text = {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                PlantPhoto(photoPath, Modifier.fillMaxWidth().height(180.dp), RoundedCornerShape(24.dp))
+                OutlinedButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (photoPath.isBlank()) "Добавить фото из телефона" else "Заменить фото")
+                }
                 SelectMenu(species, Plants.all.map { it.name }, Modifier.fillMaxWidth(), "Вид растения") {
                     species = it
                     val selected = Plants.all.first { p -> p.name == it }
                     if (stage !in selected.stages) stage = selected.stages.first()
                 }
                 OutlinedTextField(nickname, { nickname = it }, label = { Text("Имя растения (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(location, { location = it }, label = { Text("Место (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(notes, { notes = it }, label = { Text("Заметки о растении") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 Text("Субстрат")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Почва", "Кокос").forEach { ChoiceChip(it, substrate == it) { substrate = it } }
                 }
                 Text("Стадия")
                 plant.stages.forEach { ChoiceChip(it, stage == it) { stage = it } }
+                OutlinedTextField(
+                    wateringInterval,
+                    { wateringInterval = it },
+                    label = { Text("Интервал полива в днях (если вы его определили)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Избранное")
+                    Switch(checked = favorite, onCheckedChange = { favorite = it })
+                }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (species.isBlank()) error = "Выберите растение."
-                else onSave(PlantProfile(System.currentTimeMillis().toString(), species, nickname.trim(), substrate, stage))
-            }) { Text("Добавить") }
+                val interval = wateringInterval.toIntOrNull()
+                when {
+                    species.isBlank() -> error = "Выберите растение."
+                    wateringInterval.isNotBlank() && (interval == null || interval <= 0) -> error = "Интервал должен быть целым числом больше нуля."
+                    else -> onSave(PlantProfile(
+                        initial?.id ?: System.currentTimeMillis().toString(),
+                        species, nickname.trim(), substrate, stage,
+                        favorite = favorite,
+                        archived = initial?.archived ?: false,
+                        photoPath = photoPath,
+                        location = location.trim(),
+                        notes = notes.trim(),
+                        wateringIntervalDays = interval,
+                        lastWatered = initial?.lastWatered.orEmpty()
+                    ))
+                }
+            }) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
@@ -1184,11 +1672,30 @@ private fun cardWord(count: Int): String = when {
 }
 
 private fun decodePlants(raw: String): List<PlantProfile> = decodeArray(raw) { item ->
-    PlantProfile(item.getString("id"), item.getString("species"), item.optString("nickname"), item.optString("substrate", "Почва"), item.optString("stage", "Вегетация"))
+    PlantProfile(
+        item.getString("id"),
+        item.getString("species"),
+        item.optString("nickname"),
+        item.optString("substrate", "Почва"),
+        item.optString("stage", "Вегетация"),
+        item.optBoolean("favorite", false),
+        item.optBoolean("archived", false),
+        item.optString("photoPath"),
+        item.optString("location"),
+        item.optString("notes"),
+        if (item.isNull("wateringIntervalDays")) null else item.optInt("wateringIntervalDays"),
+        item.optString("lastWatered")
+    )
 }
 
 private fun encodePlants(items: List<PlantProfile>): String = JSONArray().apply {
-    items.forEach { put(JSONObject().put("id", it.id).put("species", it.species).put("nickname", it.nickname).put("substrate", it.substrate).put("stage", it.stage)) }
+    items.forEach {
+        put(JSONObject().put("id", it.id).put("species", it.species).put("nickname", it.nickname)
+            .put("substrate", it.substrate).put("stage", it.stage).put("favorite", it.favorite)
+            .put("archived", it.archived).put("photoPath", it.photoPath).put("location", it.location)
+            .put("notes", it.notes).put("wateringIntervalDays", it.wateringIntervalDays)
+            .put("lastWatered", it.lastWatered))
+    }
 }.toString()
 
 private fun decodeFertilizers(raw: String): List<UserFertilizer> = decodeArray(raw) { item ->
@@ -1233,14 +1740,16 @@ private fun encodePlans(items: List<FeedingPlan>): String = JSONArray().apply {
 private fun decodeEvents(raw: String): List<FeedEvent> = decodeArray(raw) { item ->
     FeedEvent(
         item.getString("id"), item.optString("plantId"), item.optString("fertilizerId"),
-        item.optString("date"), item.optString("action"), item.optString("dose"), item.optString("note")
+        item.optString("date"), item.optString("action"), item.optString("dose"), item.optString("note"),
+        item.optString("photoPath")
     )
 }
 
 private fun encodeEvents(items: List<FeedEvent>): String = JSONArray().apply {
     items.forEach {
         put(JSONObject().put("id", it.id).put("plantId", it.plantId).put("fertilizerId", it.fertilizerId)
-            .put("date", it.date).put("action", it.action).put("dose", it.dose).put("note", it.note))
+            .put("date", it.date).put("action", it.action).put("dose", it.dose).put("note", it.note)
+            .put("photoPath", it.photoPath))
     }
 }.toString()
 

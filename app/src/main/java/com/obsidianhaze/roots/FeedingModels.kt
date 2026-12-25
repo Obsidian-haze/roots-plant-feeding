@@ -5,7 +5,14 @@ data class PlantProfile(
     val species: String,
     val nickname: String,
     val substrate: String,
-    val stage: String
+    val stage: String,
+    val favorite: Boolean = false,
+    val archived: Boolean = false,
+    val photoPath: String = "",
+    val location: String = "",
+    val notes: String = "",
+    val wateringIntervalDays: Int? = null,
+    val lastWatered: String = ""
 )
 
 data class UserFertilizer(
@@ -38,7 +45,8 @@ data class FeedEvent(
     val date: String,
     val action: String,
     val dose: String,
-    val note: String
+    val note: String,
+    val photoPath: String = ""
 )
 
 enum class ThemeChoice(val key: String, val title: String) {
