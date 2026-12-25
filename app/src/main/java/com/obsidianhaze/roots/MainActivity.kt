@@ -34,28 +34,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -124,7 +110,6 @@ private data class UserSettings(
 private data class NavigationItem(val title: String, val symbol: String)
 private val navigationItems = listOf(
     NavigationItem("ROOTS", "⌂"),
-    NavigationItem("Коллекция", "❧"),
     NavigationItem("План", "▤"),
     NavigationItem("Уход", "✧"),
     NavigationItem("Профиль", "◯")
@@ -228,20 +213,10 @@ private fun RootsApp(playGreeting: Boolean) {
         ThemeChoice.LIGHT -> false
         ThemeChoice.DARK -> true
     }
-    val colors = rootsColorScheme(dark)
+    val colors = rootsGlassColorScheme(dark)
     MaterialTheme(colorScheme = colors) {
-        Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
-        Box(Modifier.fillMaxSize().background(colors.background)) {
-            Box(
-                Modifier.offset(x = (-54).dp, y = 72.dp).size(210.dp)
-                    .background(Color(0xFFB9C9F3).copy(alpha = if (dark) .15f else .25f), CircleShape)
-                    .blur(72.dp)
-            )
-            Box(
-                Modifier.align(Alignment.BottomEnd).offset(x = 62.dp, y = 36.dp).size(240.dp)
-                    .background(Color(0xFF9ADFD3).copy(alpha = if (dark) .12f else .22f), CircleShape)
-                    .blur(78.dp)
-            )
+        Box(Modifier.fillMaxSize()) {
+            GlassBackdrop(dark, Modifier.matchParentSize())
             when {
                 showOnboarding -> WelcomeSetup(
                     name = onboardingName,
@@ -352,16 +327,12 @@ private fun RootsApp(playGreeting: Boolean) {
                             )
                         }
                     }
-                    NavigationBar(containerColor = colors.surface.copy(alpha = .84f), tonalElevation = 4.dp) {
-                        navigationItems.forEach { item ->
-                            NavigationBarItem(
-                                selected = page == item.title,
-                                onClick = { page = item.title },
-                                icon = { Text(item.symbol, fontSize = 19.sp, color = colors.primary) },
-                                label = { Text(item.title, maxLines = 1) }
-                            )
-                        }
-                    }
+                    GlassNavigationBar(
+                        items = navigationItems.map { GlassNavItem(it.title, it.symbol) },
+                        selected = if (page == "Коллекция") "ROOTS" else page,
+                        onSelect = { page = it },
+                        onAdd = { editingPlant = null; showPlantEditor = true }
+                    )
                 }
             }
                 val detail = settings.plants.firstOrNull { it.id == selectedPlantId }
@@ -448,40 +419,38 @@ private fun RootsApp(playGreeting: Boolean) {
                 )
             }
             if (showResetConfirm) {
-                AlertDialog(
+                GlassDialog(
                     onDismissRequest = { showResetConfirm = false },
                     title = { Text("Сбросить локальные данные?") },
                     text = { Text("Будут удалены профиль, растения, удобрения, карточки и история на этом устройстве.") },
                     confirmButton = {
-                        TextButton(onClick = {
+                        GlassTextButton(onClick = {
                             scope.launch { context.rootsStore.edit { it.clear() } }
                             showResetConfirm = false
                             showOnboarding = true
                         }) { Text("Сбросить") }
                     },
-                    dismissButton = { TextButton(onClick = { showResetConfirm = false }) { Text("Отмена") } }
+                    dismissButton = { GlassTextButton(onClick = { showResetConfirm = false }) { Text("Отмена") } }
                 )
             }
             if (photoCleanupError.isNotBlank()) {
-                AlertDialog(
+                GlassDialog(
                     onDismissRequest = { photoCleanupError = "" },
                     title = { Text("Не удалось удалить фото") },
                     text = { Text(photoCleanupError) },
-                    confirmButton = { TextButton(onClick = { photoCleanupError = "" }) { Text("Понятно") } }
+                    confirmButton = { GlassTextButton(onClick = { photoCleanupError = "" }) { Text("Понятно") } }
                 )
             }
         }
     }
-}
 }
 
 @Composable
 private fun WateringTaskCard(plant: PlantProfile, onRecord: () -> Unit) {
     val nextDate = PlantCollection.nextWaterDate(plant) ?: return
     val due = !nextDate.isAfter(LocalDate.now())
-    Card(
+    GlassCard(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .76f)),
         modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .72f), RoundedCornerShape(22.dp))
     ) {
         Row(
@@ -498,7 +467,7 @@ private fun WateringTaskCard(plant: PlantProfile, onRecord: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = onRecord) { Text("Записать полив") }
+            GlassTextButton(onClick = onRecord) { Text("Записать полив") }
         }
     }
 }
@@ -528,9 +497,8 @@ private fun CareHistoryScreen(
         } else {
             items(entries, key = { it.id }) { entry ->
                 val plant = plants.firstOrNull { it.id == entry.plantId }
-                Card(
+                GlassCard(
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .80f)),
                     modifier = Modifier.fillMaxWidth().clickable { plant?.let { onOpenPlant(it.id) } }
                 ) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -570,25 +538,29 @@ private fun completePlan(
 
 @Composable
 private fun AppHeader(page: String, onOpenSettings: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    GlassSurface(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+        shape = RoundedCornerShape(30.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                Modifier.size(42.dp)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = .55f), CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .72f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) { Text("❧", fontSize = 25.sp, color = MaterialTheme.colorScheme.primary) }
-            Column {
-                Text("ROOTS", fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("уход без догадок", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassIconButton(onClick = onOpenSettings, modifier = Modifier.size(42.dp)) {
+                    Text("❧", fontSize = 22.sp, color = RootsGlass.Lavender)
+                }
+                Column {
+                    Text("ROOTS", fontSize = 21.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
+                    Text("умный уход за растениями", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-        }
-        if (page != "Профиль") {
-            TextButton(onClick = onOpenSettings) { Text("Настройки") }
+            if (page != "Профиль") {
+                GlassIconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+                    Text("⚙", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 18.sp)
+                }
+            }
         }
     }
 }
@@ -602,7 +574,14 @@ private fun TodayScreen(
     onCompletePlan: (FeedingPlan) -> Unit,
     onCalculatePlan: (FeedingPlan) -> Unit
 ) {
+    val activePlants = settings.plants.filterNot { it.archived }
     val duePlans = settings.plans.filter { it.active }.sortedBy { it.nextDue }
+    val wateringSchedule = activePlants
+        .filter { PlantCollection.nextWaterDate(it) != null }
+        .sortedBy { PlantCollection.nextWaterDate(it) }
+    val wateringChecksDue = wateringSchedule.count {
+        PlantCollection.nextWaterDate(it)?.isAfter(LocalDate.now()) == false
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -610,31 +589,47 @@ private fun TodayScreen(
     ) {
         item {
             Column {
-                Text(if (settings.name.isBlank()) "Ваш сад сегодня" else "С возвращением, ${settings.name}", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text("Ваши растения и даты, записанные по этикеткам", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (settings.name.isBlank()) "Ваш сад сегодня" else "С возвращением, ${settings.name}", fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+                Text("Растения счастливы ♡", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                shape = RoundedCornerShape(26.dp)
+            GlassImageCard(
+                image = R.drawable.roots_monstera,
+                modifier = Modifier.fillMaxWidth().height(184.dp),
+                onClick = onOpenPlants
             ) {
-                Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Коллекция ROOTS", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${settings.plants.size} ${plantWord(settings.plants.size)} · ${duePlans.size} активных ${cardWord(duePlans.size)}")
+                Row(Modifier.fillMaxSize().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("ПОЛИВ · ВАШ ИНТЕРВАЛ", fontSize = 12.sp, letterSpacing = 1.2.sp, color = Color.White.copy(alpha = .82f))
+                        Text("$wateringChecksDue / ${wateringSchedule.size}", fontSize = 36.sp, fontWeight = FontWeight.Light, color = Color.White)
+                        Text(
+                            "дат для проверки · ${activePlants.size} ${plantWord(activePlants.size)}",
+                            color = Color.White.copy(alpha = .88f)
+                        )
+                        GlassProgress(
+                            if (wateringSchedule.isEmpty()) 0f else wateringChecksDue.toFloat() / wateringSchedule.size,
+                            Modifier.fillMaxWidth(.76f).height(7.dp)
+                        )
                     }
-                    Text("🌱", fontSize = 34.sp)
+                    GlassIconButton(onClick = onOpenPlants) {
+                        Text("→", color = Color.White, fontSize = 24.sp)
+                    }
                 }
             }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Ближайший уход", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = onOpenPlans) { Text("Все") }
+                GlassTextButton(onClick = onOpenPlans) { Text("Все") }
             }
         }
-        if (duePlans.isEmpty()) {
+        if (wateringSchedule.isNotEmpty()) {
+            items(wateringSchedule.take(2), key = { "home-water-${it.id}" }) { plant ->
+                WateringTaskCard(plant, onRecord = { onRecordWater(plant) })
+            }
+        }
+        if (duePlans.isEmpty() && wateringSchedule.isEmpty()) {
             item {
                 EmptyCard(
                     title = "Пока нет плана питания",
@@ -643,7 +638,7 @@ private fun TodayScreen(
                     onClick = onOpenPlants
                 )
             }
-        } else {
+        } else if (duePlans.isNotEmpty()) {
             items(duePlans.take(3), key = { it.id }) { plan ->
                 PlanCard(
                     plan, settings, compact = true,
@@ -657,20 +652,38 @@ private fun TodayScreen(
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Коллекция", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = onOpenPlants) { Text("Открыть") }
+                GlassTextButton(onClick = onOpenPlants) { Text("Открыть") }
             }
         }
-        if (settings.plants.isEmpty()) {
+        if (activePlants.isEmpty()) {
             item { Text("Сначала добавьте растение — карточки будут привязаны к нему.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else {
-            items(settings.plants.take(4), key = { it.id }) { plant ->
-                PlantCard(
-                    plant = plant,
-                    onOpen = { onOpenPlants() },
-                    onWater = { onRecordWater(plant) },
-                    onFavorite = {},
-                    onArchive = {}
-                )
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 1.dp)
+                ) {
+                    items(activePlants.take(8), key = { it.id }) { plant ->
+                        GlassCard(
+                            modifier = Modifier.width(146.dp).clickable { onOpenPlants() },
+                            shape = RoundedCornerShape(24.dp)
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                PlantPhoto(plant.photoPath, Modifier.fillMaxWidth().height(82.dp), RoundedCornerShape(18.dp))
+                                Text(plant.nickname.ifBlank { plant.species }, maxLines = 1, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    PlantCollection.nextWaterDate(plant)?.let { "◌ $it" } ?: plant.species,
+                                    maxLines = 1,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
@@ -705,11 +718,11 @@ private fun PlantsScreen(
                     Text("Коллекция ROOTS", fontSize = 25.sp, fontWeight = FontWeight.Bold)
                     Text("${visiblePlants.size} растений · фотографии хранятся на устройстве", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Button(onClick = onAdd, shape = RoundedCornerShape(16.dp)) { Text("+ Добавить") }
+                GlassButton(onClick = onAdd, shape = RoundedCornerShape(16.dp)) { Text("+ Добавить") }
             }
         }
         item {
-            OutlinedTextField(
+            GlassInput(
                 query,
                 { query = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -762,9 +775,8 @@ private fun PlantCard(
     onEdit: (() -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(24.dp)
-    Card(
+    GlassCard(
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .78f)),
         modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .75f), shape)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -777,16 +789,16 @@ private fun PlantCard(
                     Text(plant.nickname.ifBlank { plant.species }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp))
                     Text("${plant.species} · ${plant.location.ifBlank { plant.substrate }}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
                 }
-                TextButton(onClick = onFavorite) { Text(if (plant.favorite) "♥" else "♡", fontSize = 21.sp) }
+                GlassTextButton(onClick = onFavorite) { Text(if (plant.favorite) "♥" else "♡", fontSize = 21.sp) }
             }
             Text("${plant.substrate} · ${plant.stage}", modifier = Modifier.padding(top = 9.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             PlantCollection.nextWaterDate(plant)?.let { next ->
                 Text("Полив по вашему интервалу · $next", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = onWater) { Text("Записать полив") }
-                onEdit?.let { TextButton(onClick = it) { Text("Изменить") } }
-                TextButton(onClick = onArchive) { Text(if (plant.archived) "Вернуть" else "В архив") }
+                GlassTextButton(onClick = onWater) { Text("Записать полив") }
+                onEdit?.let { GlassTextButton(onClick = it) { Text("Изменить") } }
+                GlassTextButton(onClick = onArchive) { Text(if (plant.archived) "Вернуть" else "В архив") }
             }
         }
     }
@@ -798,7 +810,9 @@ private fun PlantPhoto(path: String, modifier: Modifier = Modifier, shape: Round
         value = if (path.isBlank()) null else withContext(Dispatchers.IO) { decodePhoto(path) }
     }
     Box(
-        modifier.clip(shape).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .75f), shape),
+        modifier.clip(shape)
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .75f), shape)
+            .border(1.dp, Color.White.copy(alpha = .62f), shape),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
@@ -835,7 +849,7 @@ private fun PlantDetailDialog(
     onDelete: () -> Unit
 ) {
     var confirmDelete by remember(plant.id) { mutableStateOf(false) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(plant.nickname.ifBlank { plant.species }) },
         text = {
@@ -851,15 +865,14 @@ private fun PlantDetailDialog(
                 PlantCollection.nextWaterDate(plant)?.let { next -> Text("Следующая дата по вашему интервалу: $next") }
                 Text("Дата — ваш ориентир. Проверьте влажность и состояние растения перед поливом.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = onWater, modifier = Modifier.weight(1f)) { Text("Записать полив") }
-                    OutlinedButton(onClick = onAddNote, modifier = Modifier.weight(1f)) { Text("Заметка / фото") }
+                    GlassButton(onClick = onWater, modifier = Modifier.weight(1f)) { Text("Записать полив") }
+                    GlassOutlinedButton(onClick = onAddNote, modifier = Modifier.weight(1f)) { Text("Заметка / фото") }
                 }
-                OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text("Редактировать растение") }
+                GlassOutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text("Редактировать растение") }
                 if (notes.isNotEmpty()) {
                     Text("Фотодневник и рост", fontWeight = FontWeight.SemiBold)
                     notes.sortedByDescending { it.date }.forEach { entry ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .78f)),
+                        GlassCard(
                             shape = RoundedCornerShape(18.dp)
                         ) {
                             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -877,24 +890,24 @@ private fun PlantDetailDialog(
                         Text("${entry.date} · ${entry.action}${entry.note.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()}", fontSize = 13.sp)
                     }
                 }
-                TextButton(onClick = { confirmDelete = true }) {
+                GlassTextButton(onClick = { confirmDelete = true }) {
                     Text("Удалить растение", color = MaterialTheme.colorScheme.error)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } }
+        confirmButton = { GlassTextButton(onClick = onDismiss) { Text("Готово") } }
     )
     if (confirmDelete) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Удалить растение?") },
             text = { Text("Вместе с ним будут удалены связанные карточки и записи ухода.") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete() }) {
+                GlassTextButton(onClick = { confirmDelete = false; onDelete() }) {
                     Text("Удалить", color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } }
+            dismissButton = { GlassTextButton(onClick = { confirmDelete = false }) { Text("Отмена") } }
         )
     }
 }
@@ -917,7 +930,7 @@ private fun PlantNoteDialog(plantId: String, onDismiss: () -> Unit, onSave: (Fee
             }
         }
     }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Запись в дневник") },
         text = {
@@ -925,9 +938,9 @@ private fun PlantNoteDialog(plantId: String, onDismiss: () -> Unit, onSave: (Fee
                 Modifier.fillMaxWidth().heightIn(max = 450.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(text, { text = it }, label = { Text("Заметка о состоянии и уходе") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(growth, { growth = it }, label = { Text("Наблюдение за ростом (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
+                GlassInput(text, { text = it }, label = { Text("Заметка о состоянии и уходе") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                GlassInput(growth, { growth = it }, label = { Text("Наблюдение за ростом (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassOutlinedButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (photoPath.isBlank()) "Добавить фото" else "Выбрать другое фото")
                 }
                 if (photoPath.isNotBlank()) PlantPhoto(photoPath, Modifier.fillMaxWidth().height(170.dp))
@@ -935,7 +948,7 @@ private fun PlantNoteDialog(plantId: String, onDismiss: () -> Unit, onSave: (Fee
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            GlassTextButton(onClick = {
                 if (text.isBlank() && growth.isBlank() && photoPath.isBlank()) error = "Добавьте заметку или фотографию."
                 else onSave(FeedEvent(
                     System.currentTimeMillis().toString(), plantId, "", LocalDate.now().toString(),
@@ -944,7 +957,7 @@ private fun PlantNoteDialog(plantId: String, onDismiss: () -> Unit, onSave: (Fee
                 ))
             }) { Text("Сохранить") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+        dismissButton = { GlassTextButton(onClick = onDismiss) { Text("Отмена") } }
     )
 }
 
@@ -976,7 +989,7 @@ private fun PlansScreen(
                     Text("Карточки питания", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text("Планы и даты — из данных, которые вы указали", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Button(onClick = onAdd, enabled = settings.plants.isNotEmpty() && settings.fertilizers.isNotEmpty()) {
+                GlassButton(onClick = onAdd, enabled = settings.plants.isNotEmpty() && settings.fertilizers.isNotEmpty()) {
                     Text("+ Карточка")
                 }
             }
@@ -1006,7 +1019,7 @@ private fun PlansScreen(
         if (history.isNotEmpty()) {
             item { Text("История", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
             items(history, key = { it.id }) { event ->
-                HistoryCard(event, settings.plants, settings.fertilizers)
+                HistoryGlassCard(event, settings.plants, settings.fertilizers)
             }
         }
     }
@@ -1026,9 +1039,8 @@ private fun PlanCard(
     val product = settings.fertilizers.firstOrNull { it.id == plan.fertilizerId }
     val nextDate = runCatching { LocalDate.parse(plan.nextDue) }.getOrDefault(LocalDate.now())
     val dateText = FeedingPlanner.dueLabel(nextDate)
-    Card(
+    GlassCard(
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1053,24 +1065,24 @@ private fun PlanCard(
             )
             Text("Дата в карточке — напоминание по вашему плану, а не диагноз растения.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onComplete, modifier = Modifier.weight(1f)) {
+                GlassButton(onClick = onComplete, modifier = Modifier.weight(1f)) {
                     Text(if (compact) "Отметить" else "Подкормил(а)")
                 }
-                TextButton(onClick = onCalculate) { Text("Рассчитать") }
+                GlassTextButton(onClick = onCalculate) { Text("Рассчитать") }
             }
             if (!compact) Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                if (plan.cycleDays != null) TextButton(onClick = onSnooze) { Text("Перенести на день") }
-                TextButton(onClick = onDelete) { Text("Удалить карточку") }
+                if (plan.cycleDays != null) GlassTextButton(onClick = onSnooze) { Text("Перенести на день") }
+                GlassTextButton(onClick = onDelete) { Text("Удалить карточку") }
             }
         }
     }
 }
 
 @Composable
-private fun HistoryCard(event: FeedEvent, plants: List<PlantProfile>, products: List<UserFertilizer>) {
+private fun HistoryGlassCard(event: FeedEvent, plants: List<PlantProfile>, products: List<UserFertilizer>) {
     val plant = plants.firstOrNull { it.id == event.plantId }
     val product = products.firstOrNull { it.id == event.fertilizerId }
-    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+    GlassCard(shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Text(event.action, fontWeight = FontWeight.SemiBold)
             Text("${plant?.nickname?.ifBlank { plant.species } ?: "Растение"} · ${event.date}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1099,21 +1111,21 @@ private fun CalculatorScreen(prefill: Pair<Double, DoseUnit>?, history: List<Str
             }
         }
         item {
-            Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            GlassCard(shape = RoundedCornerShape(24.dp)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
+                    GlassInput(
                         dose, { dose = it; error = "" }, label = { Text("Доза с упаковки") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()
                     )
                     SelectMenu(unit.label, DoseUnit.values().map { it.label }, Modifier.fillMaxWidth(), "Единица дозировки") { label ->
                         unit = DoseUnit.values().first { it.label == label }
                     }
-                    OutlinedTextField(
+                    GlassInput(
                         liters, { liters = it; error = "" }, label = { Text("Объём воды, литры") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()
                     )
                     Text("Формула: доза на литр × объём воды. Например, 2 мл/л × 5 л = 10 мл.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = {
+                    GlassButton(onClick = {
                         val d = dose.asDecimal()
                         val v = liters.asDecimal()
                         if (d == null || v == null) error = "Заполните дозу и объём воды числами."
@@ -1184,7 +1196,7 @@ private fun MoreScreen(
                             Text("Мои удобрения", fontSize = 23.sp, fontWeight = FontWeight.Bold)
                             Text("Состав и дозу переписывайте с этикетки", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Button(onClick = onAddProduct) { Text("+ Добавить") }
+                        GlassButton(onClick = onAddProduct) { Text("+ Добавить") }
                     }
                 }
                 item {
@@ -1231,8 +1243,8 @@ private fun SettingsContent(
         }
         item {
             SectionCard("Профиль") {
-                OutlinedTextField(name, { name = it }, label = { Text("Ваше имя") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(onClick = { onName(name.trim()) }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить имя") }
+                GlassInput(name, { name = it }, label = { Text("Ваше имя") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassButton(onClick = { onName(name.trim()) }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить имя") }
             }
         }
         item {
@@ -1251,7 +1263,7 @@ private fun SettingsContent(
             SectionCard("Ваша коллекция ROOTS") {
                 Text("${settings.plants.count { !it.archived }} растений · ${settings.plants.count { it.favorite }} в избранном")
                 Text("${settings.events.size + settings.plantNotes.size} записей в дневнике · ${settings.plans.count { it.active }} карточек ухода")
-                Button(onClick = onOpenCalculator, modifier = Modifier.fillMaxWidth()) {
+                GlassButton(onClick = onOpenCalculator, modifier = Modifier.fillMaxWidth()) {
                     Text("Открыть расчёт дозировки")
                 }
             }
@@ -1263,39 +1275,39 @@ private fun SettingsContent(
                         Text("Звук запуска")
                         Text("Локальный файл, можно отключить", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = settings.sound, onCheckedChange = onSound)
+                    GlassToggle(checked = settings.sound, onCheckedChange = onSound)
                 }
             }
         }
         item {
             SectionCard("О приложении") {
-                Text("ROOTS · версия 0.2.0")
+                Text("ROOTS · версия ${BuildConfig.VERSION_NAME}")
                 Text("Локальный помощник. Даты карточек и рецептуры не назначаются автоматически.")
                 Text("Создатель: Obsidian.Haze", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
         }
         item {
-            TextButton(onClick = onReset) { Text("Сбросить все локальные данные", color = MaterialTheme.colorScheme.error) }
+            GlassTextButton(onClick = onReset) { Text("Сбросить все локальные данные", color = MaterialTheme.colorScheme.error) }
         }
     }
 }
 
 @Composable
 private fun ProductCard(product: UserFertilizer, onEdit: () -> Unit, onDelete: () -> Unit) {
-    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    GlassCard(shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(product.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     Text("${product.producer.ifBlank { "Производитель не указан" }} · ${product.form}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = onEdit) { Text("Изменить") }
+                GlassTextButton(onClick = onEdit) { Text("Изменить") }
             }
             if (product.npk.isNotBlank()) Text("NPK: ${product.npk}")
             if (product.extraElements.isNotBlank()) Text("Другие элементы: ${product.extraElements}")
             if (product.doseValue.isNotBlank()) Text("Доза: ${product.doseValue} ${product.doseUnit.label}")
             if (product.instructions.isNotBlank()) Text(product.instructions, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            TextButton(onClick = onDelete) { Text("Удалить") }
+            GlassTextButton(onClick = onDelete) { Text("Удалить") }
         }
     }
 }
@@ -1329,7 +1341,7 @@ private fun PlantEditorDialog(
             }
         }
     }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Добавить растение" else "Растение ROOTS") },
         text = {
@@ -1338,7 +1350,7 @@ private fun PlantEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 PlantPhoto(photoPath, Modifier.fillMaxWidth().height(180.dp), RoundedCornerShape(24.dp))
-                OutlinedButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
+                GlassOutlinedButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (photoPath.isBlank()) "Добавить фото из телефона" else "Заменить фото")
                 }
                 SelectMenu(species, Plants.all.map { it.name }, Modifier.fillMaxWidth(), "Вид растения") {
@@ -1346,16 +1358,16 @@ private fun PlantEditorDialog(
                     val selected = Plants.all.first { p -> p.name == it }
                     if (stage !in selected.stages) stage = selected.stages.first()
                 }
-                OutlinedTextField(nickname, { nickname = it }, label = { Text("Имя растения (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(location, { location = it }, label = { Text("Место (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(notes, { notes = it }, label = { Text("Заметки о растении") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                GlassInput(nickname, { nickname = it }, label = { Text("Имя растения (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassInput(location, { location = it }, label = { Text("Место (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassInput(notes, { notes = it }, label = { Text("Заметки о растении") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 Text("Субстрат")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Почва", "Кокос").forEach { ChoiceChip(it, substrate == it) { substrate = it } }
                 }
                 Text("Стадия")
                 plant.stages.forEach { ChoiceChip(it, stage == it) { stage = it } }
-                OutlinedTextField(
+                GlassInput(
                     wateringInterval,
                     { wateringInterval = it },
                     label = { Text("Интервал полива в днях (если вы его определили)") },
@@ -1365,13 +1377,13 @@ private fun PlantEditorDialog(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                     Text("Избранное")
-                    Switch(checked = favorite, onCheckedChange = { favorite = it })
+                    GlassToggle(checked = favorite, onCheckedChange = { favorite = it })
                 }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            GlassTextButton(onClick = {
                 val interval = wateringInterval.toIntOrNull()
                 when {
                     species.isBlank() -> error = "Выберите растение."
@@ -1390,7 +1402,7 @@ private fun PlantEditorDialog(
                 }
             }) { Text("Сохранить") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+        dismissButton = { GlassTextButton(onClick = onDismiss) { Text("Отмена") } }
     )
 }
 
@@ -1405,7 +1417,7 @@ private fun ProductEditorDialog(initial: UserFertilizer?, onDismiss: () -> Unit,
     var unit by remember(initial) { mutableStateOf(initial?.doseUnit ?: DoseUnit.MILLILITER_PER_LITER) }
     var instructions by remember(initial) { mutableStateOf(initial?.instructions.orEmpty()) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Добавить удобрение" else "Изменить удобрение") },
         text = {
@@ -1414,24 +1426,24 @@ private fun ProductEditorDialog(initial: UserFertilizer?, onDismiss: () -> Unit,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Переписывайте только то, что указано производителем.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(producer, { producer = it }, label = { Text("Производитель") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassInput(name, { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassInput(producer, { producer = it }, label = { Text("Производитель") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Форма")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Жидкость", "Порошок").forEach { ChoiceChip(it, form == it) { form = it } }
                 }
-                OutlinedTextField(npk, { npk = it }, label = { Text("NPK с упаковки (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(extras, { extras = it }, label = { Text("Дополнительные элементы") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(dose, { dose = it }, label = { Text("Рекомендованная доза") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                GlassInput(npk, { npk = it }, label = { Text("NPK с упаковки (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassInput(extras, { extras = it }, label = { Text("Дополнительные элементы") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassInput(dose, { dose = it }, label = { Text("Рекомендованная доза") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 SelectMenu(unit.label, DoseUnit.values().map { it.label }, Modifier.fillMaxWidth(), "Единицы") {
                     unit = DoseUnit.values().first { candidate -> candidate.label == it }
                 }
-                OutlinedTextField(instructions, { instructions = it }, label = { Text("Назначение/ограничения с этикетки") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                GlassInput(instructions, { instructions = it }, label = { Text("Назначение/ограничения с этикетки") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            GlassTextButton(onClick = {
                 if (name.isBlank()) error = "Укажите название продукта."
                 else if (dose.isNotBlank() && (dose.asDecimal() == null || dose.asDecimal()!! < 0.0)) error = "Проверьте дозу."
                 else onSave(UserFertilizer(
@@ -1440,7 +1452,7 @@ private fun ProductEditorDialog(initial: UserFertilizer?, onDismiss: () -> Unit,
                 ))
             }) { Text("Сохранить") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+        dismissButton = { GlassTextButton(onClick = onDismiss) { Text("Отмена") } }
     )
 }
 
@@ -1460,7 +1472,7 @@ private fun PlanEditorDialog(
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var cycle by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Карточка подкормки") },
         text = {
@@ -1487,17 +1499,17 @@ private fun PlanEditorDialog(
                 else SelectMenu(product?.name ?: "Выберите удобрение", products.map { it.name }, Modifier.fillMaxWidth(), "Продукт") { label ->
                     productId = products.first { it.name == label }.id
                 }
-                OutlinedTextField(dose, { dose = it }, label = { Text("Доза с этикетки") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                GlassInput(dose, { dose = it }, label = { Text("Доза с этикетки") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 SelectMenu(unit.label, DoseUnit.values().map { it.label }, Modifier.fillMaxWidth(), "Единицы дозы") { selectedUnit ->
                     unit = DoseUnit.values().first { it.label == selectedUnit }
                 }
-                OutlinedTextField(date, { date = it }, label = { Text("Дата следующей подкормки (ГГГГ-ММ-ДД)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(cycle, { cycle = it }, label = { Text("Повтор через N дней с этикетки (необязательно)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                GlassInput(date, { date = it }, label = { Text("Дата следующей подкормки (ГГГГ-ММ-ДД)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassInput(cycle, { cycle = it }, label = { Text("Повтор через N дней с этикетки (необязательно)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            GlassTextButton(onClick = {
                 val amount = dose.asDecimal()
                 val interval = cycle.toIntOrNull()
                 val validDate = try { LocalDate.parse(date); true } catch (_: DateTimeParseException) { false }
@@ -1516,8 +1528,8 @@ private fun PlanEditorDialog(
         },
         dismissButton = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (plants.isEmpty()) TextButton(onClick = onAddPlant) { Text("Добавить растение") }
-                TextButton(onClick = onDismiss) { Text("Отмена") }
+                if (plants.isEmpty()) GlassTextButton(onClick = onAddPlant) { Text("Добавить растение") }
+                GlassTextButton(onClick = onDismiss) { Text("Отмена") }
             }
         }
     )
@@ -1525,48 +1537,28 @@ private fun PlanEditorDialog(
 
 @Composable
 private fun SelectMenu(value: String, options: List<String>, modifier: Modifier = Modifier, label: String, onSelect: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box(modifier) {
-        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-            Column(Modifier.fillMaxWidth()) {
-                Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value, color = MaterialTheme.colorScheme.onSurface)
-            }
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 300.dp)) {
-            options.forEach { option ->
-                DropdownMenuItem(text = { Text(option) }, onClick = { onSelect(option); expanded = false })
-            }
-        }
-    }
+    GlassSelectMenu(value, options, modifier, label, onSelect)
 }
 
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-    ) {
-        Text(label, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
-    }
+    GlassChip(label, selected, onClick)
 }
 
 @Composable
 private fun EmptyCard(title: String, text: String, button: String, onClick: () -> Unit) {
-    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    GlassCard(shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onClick) { Text(button) }
+            GlassButton(onClick = onClick) { Text(button) }
         }
     }
 }
 
 @Composable
 private fun InfoCard(title: String, text: String) {
-    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+    GlassCard(shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(text, color = MaterialTheme.colorScheme.onSecondaryContainer, fontSize = 13.sp)
@@ -1576,7 +1568,7 @@ private fun InfoCard(title: String, text: String) {
 
 @Composable
 private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    GlassCard(shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             content()
@@ -1594,9 +1586,9 @@ private fun WelcomeSetup(name: String, onName: (String) -> Unit, onContinue: () 
         Text("❧", fontSize = 50.sp, color = MaterialTheme.colorScheme.primary)
         Text("ROOTS", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
         Text("Пусть уход будет понятнее", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(name, onName, label = { Text("Как к вам обращаться?") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 20.dp))
-        Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Продолжить") }
-        TextButton(onClick = onSkip) { Text("Пропустить") }
+        GlassInput(name, onName, label = { Text("Как к вам обращаться?") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 20.dp))
+        GlassButton(onClick = onContinue, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Продолжить") }
+        GlassTextButton(onClick = onSkip) { Text("Пропустить") }
     }
 }
 
@@ -1612,46 +1604,8 @@ private fun Greeting(name: String, onDismiss: () -> Unit) {
     ) {
         Text("❧", fontSize = 56.sp, color = MaterialTheme.colorScheme.primary)
         Text("С возвращением${if (name.isBlank()) "" else ", $name"}", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = onDismiss) { Text("Открыть ROOTS") }
+        GlassTextButton(onClick = onDismiss) { Text("Открыть ROOTS") }
     }
-}
-
-private fun rootsColorScheme(dark: Boolean) = if (dark) {
-    androidx.compose.material3.darkColorScheme(
-        primary = Color(0xFFB6C9A6),
-        onPrimary = Color(0xFF203426),
-        primaryContainer = Color(0xFF344B3D),
-        onPrimaryContainer = Color(0xFFE1ECDD),
-        secondary = Color(0xFFD7B8A4),
-        secondaryContainer = Color(0xFF493B34),
-        onSecondaryContainer = Color(0xFFF2DFD2),
-        tertiary = Color(0xFFE4BC9E),
-        background = Color(0xFF121A16),
-        surface = Color(0xFF1C2822),
-        surfaceVariant = Color(0xFF29372F),
-        onSurface = Color(0xFFE6ECE4),
-        onSurfaceVariant = Color(0xFFBAC8BA),
-        onBackground = Color(0xFFE6ECE4),
-        outlineVariant = Color(0xFF3D5145)
-    )
-} else {
-    androidx.compose.material3.lightColorScheme(
-        primary = Color(0xFF58745D),
-        onPrimary = Color.White,
-        primaryContainer = Color(0xFFDCE8D4),
-        onPrimaryContainer = Color(0xFF1D3222),
-        secondary = Color(0xFFAC6D52),
-        secondaryContainer = Color(0xFFF1DDD2),
-        onSecondaryContainer = Color(0xFF402B21),
-        tertiary = Color(0xFF986A4F),
-        background = Color(0xFFF7F6F1),
-        surface = Color(0xFFFFFEFB),
-        surfaceVariant = Color(0xFFEBEEE6),
-        onSurface = Color(0xFF26372C),
-        onSurfaceVariant = Color(0xFF68766C),
-        onBackground = Color(0xFF26372C),
-        outlineVariant = Color(0xFFD4DDD2)
-    )
 }
 
 private fun String.asDecimal(): Double? = replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
@@ -1663,12 +1617,6 @@ private fun plantWord(count: Int): String = when {
     count % 10 == 1 && count % 100 != 11 -> "растение"
     count % 10 in 2..4 && count % 100 !in 12..14 -> "растения"
     else -> "растений"
-}
-
-private fun cardWord(count: Int): String = when {
-    count % 10 == 1 && count % 100 != 11 -> "карточка"
-    count % 10 in 2..4 && count % 100 !in 12..14 -> "карточки"
-    else -> "карточек"
 }
 
 private fun decodePlants(raw: String): List<PlantProfile> = decodeArray(raw) { item ->
